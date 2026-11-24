@@ -10,13 +10,13 @@ A Hermes Agent plugin that browses configured/authenticated provider catalogs an
 - `/freemodel <provider> --list` shows exact native model-switch commands.
 - `/freemodel --refresh` requests Hermes' native catalog refresh.
 
-The final choice returns a ready-to-send native `/model ... --provider ... --session` command. It does not itself change a session model: the documented plugin API exposes choice prompts but not a session model setter. Native `/model` remains untouched. The plugin uses Hermes' current catalog caches by default; explicit refresh can take longer.
+On compatible gateway adapters, the default command uses Hermes' native inline model picker and immediately applies the selected model to the current session. The existing native model switch validates the route and applies its normal guards. The opener's authority, session route and exact displayed free model pair are checked. Other surfaces, explicit refresh/list, or incompatible Hermes versions retain the original chooser/ready-to-send command fallback. Native `/model` remains untouched.
 
 The suffix is a naming convention, not proof of price or entitlement. Models without these suffixes (including genuinely free models) are deliberately omitted. Some providers restrict free API access, and fallback policies are not changed.
 
 ## Compatibility
 
-Tested against Hermes Agent's v0.23.3-era picker API. The only internal dependency is isolated in `load_rows`; plugin registration and choice prompts use the documented plugin API.
+Tested against Hermes Agent's v0.23.3-era picker API. Native integration is isolated in `NativePicker`: the ingress hook remembers the gateway, documented adapter accessors read session settings and catalog, and the adapter draws the native picker. The gateway's private `_handle_model_command` is used for model switching (the same approach documented for the Inline platform plugin). This is version-sensitive; feature detection and fallback avoid core monkeypatches. The hook does not consume or rewrite messages. No configuration or global model changes. See the [platform adapter guide](https://hermes-agent.nousresearch.com/docs/developer-guide/adding-platform-adapters).
 
 ## Local install
 
@@ -25,3 +25,5 @@ Copy this repository's `plugin.yaml` and `__init__.py` into `~/.hermes/plugins/f
 Run `python3 -m unittest discover -s tests -v` from the repository root.
 
 References: [Hermes plugin guide](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins), [slash commands](https://hermes-agent.nousresearch.com/docs/reference/slash-commands).
+
+Native integration requires Hermes' in-process plugin mode (the installed Ella configuration). Isolated plugin hosts do not expose the live gateway runner; the original chooser remains available. No isolation settings are changed.

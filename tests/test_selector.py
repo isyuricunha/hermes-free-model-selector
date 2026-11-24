@@ -17,6 +17,8 @@ class Context:
     def ask_choice(self, question, choices):
         self.questions.append((question, choices))
         return next(self.answers, None)
+    def register_hook(self, name, handler):
+        self.hook = (name, handler)
     def register_command(self, name, **kwargs):
         self.name, self.handler = name, kwargs["handler"]
 

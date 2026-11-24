@@ -1,8 +1,10 @@
 """Free model browser for Hermes Agent, with no inference calls."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import weakref
 
 LOG = logging.getLogger(__name__)
 PAGE_SIZE = 6
@@ -115,7 +117,95 @@ def handle(ctx, raw_args):
     return "Send this native Hermes command to switch the current session:\n" + command_for(row["slug"], row["models"][idx]) + "\nFree suffixes do not guarantee access or unlimited usage."
 
 
+class NativePicker:
+    """Use the gateway's authorized command context and existing adapter picker.
+
+    The ingress hook only remembers the runner; it does not inspect, rewrite,
+    or act on inbound events. The registered command is the authorization boundary.
+    """
+    def __init__(self):
+        self._runner = None
+
+    def observe(self, gateway=None, **_):
+        if gateway is not None:
+            self._runner = weakref.ref(gateway)
+
+    async def open(self, source, session_key, provider=None):
+        runner = self._runner() if self._runner else None
+        if runner is None or source is None or not session_key or not getattr(source, "user_id", None):
+            return False
+        from gateway.approval_actor import opener_authority
+        from gateway.platforms.event import MessageEvent
+
+        # The adapter's documented accessors read the correct profile and session.
+        normalized = await asyncio.to_thread(runner._normalize_source_for_session_key, source)
+        if runner._session_key_for_source(normalized) != session_key:
+            return False
+        adapter = runner._delivery_adapter_for(normalized)
+        if adapter is None or not all(callable(getattr(adapter, name, None)) for name in (
+            "get_session_model_settings", "list_session_model_picker_providers", "send_model_picker"
+        )):
+            return False
+        if not callable(getattr(runner, "_handle_model_command", None)):
+            return False
+        settings = await asyncio.to_thread(adapter.get_session_model_settings, normalized)
+        raw = await asyncio.to_thread(adapter.list_session_model_picker_providers, normalized,
+                                      max_models=None, include_moa=False)
+        if not settings or settings.get("session_key") != session_key or raw is None:
+            return False
+        rows = filter_rows(raw)
+        if provider:
+            rows = [r for r in rows if r["slug"].casefold() == provider.casefold()]
+        if not rows:
+            return False
+        for row in rows:
+            row["total_models"] = len(row["models"])
+            row["is_current"] = row["slug"] == settings.get("provider")
+        allowed = {(row["slug"], model) for row in rows for model in row["models"]}
+        opener = MessageEvent(text="/freemodel", source=source)
+        selected = False
+
+        async def on_selected(chat_id, model_id, provider_slug):
+            nonlocal selected
+            if selected or str(chat_id) != str(normalized.chat_id) or (provider_slug, model_id) not in allowed:
+                return "Invalid or expired free model selection."
+            # Do not let a stale button apply to a different routed conversation.
+            if runner._session_key_for_source(normalized) != session_key:
+                return "Session changed. Open /freemodel again."
+            selected = True
+            # Delegate to the SAME locked native /model implementation, including
+            # its guard, provider resolution, persistence and session handling.
+            event = MessageEvent(text=command_for(provider_slug, model_id), source=source)
+            reply = await runner._handle_model_command(event)
+            return reply or ""
+
+        on_selected.prompt_authority = opener_authority(opener)
+        if not on_selected.prompt_authority:
+            return False
+        result = await adapter.send_model_picker(
+            chat_id=normalized.chat_id, providers=rows,
+            current_model=settings.get("model", ""), current_provider=settings.get("provider", ""),
+            session_key=session_key, on_model_selected=on_selected,
+            metadata=runner._thread_metadata_for_source(normalized),
+        )
+        return bool(result.success)
+
+
 def register(ctx):
-    ctx.register_command("freemodel", handler=lambda raw_args: handle(ctx, raw_args),
+    native = NativePicker()
+    ctx.register_hook("pre_gateway_dispatch", native.observe)
+
+    async def command(raw_args, *, source=None, session_key="", platform=None, **_):
+        args = raw_args.split()
+        # Explicit refresh/list and older adapters retain the original safe fallback.
+        if len(args) <= 1 and not any(a.startswith("--") for a in args):
+            try:
+                if await native.open(source, session_key, args[0] if args else None):
+                    return None
+            except Exception:
+                LOG.exception("Native free model picker unavailable")
+        return await asyncio.to_thread(handle, ctx, raw_args)
+
+    ctx.register_command("freemodel", handler=command,
                          description="Browse free models (:free / -free)",
                          args_hint="[provider] [--list] [--refresh]")

@@ -1,4 +1,6 @@
 name: free-model-selector
-version: 0.1.0
+version: 0.2.0
+provides_hooks:
+  - pre_gateway_dispatch
 description: Browse authenticated Hermes model catalogs by explicit free model suffix.
 author: Yuri Cunha
