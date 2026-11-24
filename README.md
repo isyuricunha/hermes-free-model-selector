@@ -5,7 +5,7 @@ A Hermes Agent plugin that browses configured/authenticated provider catalogs an
 ## Usage
 
 - `/freemodel` opens a provider and model choice flow.
-- `/freemodel kilo` opens a particular provider (use the displayed slug).
+- `/freemodel kilocode` opens a particular provider (use the displayed slug).
 - `/freemodel --list` shows provider counts.
 - `/freemodel <provider> --list` shows exact native model-switch commands.
 - `/freemodel --refresh` requests Hermes' native catalog refresh.
