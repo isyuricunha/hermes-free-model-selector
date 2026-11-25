@@ -55,5 +55,47 @@ class SelectorTests(unittest.TestCase):
         with patch.object(selector, "load_rows", return_value=[]) as load:
             selector.handle(Context(), "--refresh")
             load.assert_called_once_with(refresh=True)
+    def test_provider_aliases_and_exact_precedence(self):
+        zen = dict(slug="opencode-zen", name="OpenCode", models=["live-free"])
+        other = dict(slug="opencode", name="Other", models=["different-free"])
+        go = dict(slug="opencode-go", name="Go", models=["go-free"])
+        def normalize(s):
+            return {"opencode-zen": "opencode", "zen": "opencode"}.get(s.lower(), s.lower())
+        with patch.object(selector, "canonical_provider", side_effect=normalize):
+            self.assertEqual(selector.match_provider([zen, go], "OPENCODE"), [zen])
+            self.assertEqual(selector.match_provider([zen, other], "opencode"), [other])
+            self.assertEqual(selector.match_provider([zen, other], "zen"), [])
+            self.assertEqual(selector.match_provider([zen, go], "opencode-go"), [go])
+
+    def test_live_opencode_intersection_and_no_curated_fallback(self):
+        rows = [
+            dict(slug="opencode-zen", name="OpenCode",
+                 models=["live-free", "muse-spark-1.3-contributor-free"]),
+            dict(slug="kilo", name="Kilo", models=["a:free"]),
+        ]
+        def normalize(s):
+            return "opencode" if s in ("opencode-zen", "opencode", "zen") else s
+        with patch.object(selector, "canonical_provider", side_effect=normalize):
+            with patch.object(selector, "live_opencode_models", return_value=["live-free", "paid"]) as probe:
+                filtered, failed = selector.available_rows(rows, "opencode")
+                self.assertEqual(filtered, [{**rows[0], "models": ["live-free"]}])
+                self.assertEqual(failed, [])
+                probe.assert_called_once_with("opencode-zen", "live-free")
+            with patch.object(selector, "live_opencode_models", return_value=None):
+                self.assertEqual(selector.available_rows(rows), ([rows[1]], ["opencode-zen"]))
+            with patch.object(selector, "live_opencode_models", return_value=[]):
+                self.assertEqual(selector.available_rows(rows, "opencode"), ([], []))
+            with patch.object(selector, "live_opencode_models", side_effect=RuntimeError("unavailable")):
+                self.assertEqual(selector.available_rows(rows, "opencode"), ([], ["opencode-zen"]))
+
+    def test_text_list_alias_uses_live_catalog(self):
+        rows = [dict(slug="opencode-zen", name="OpenCode", models=["live-free", "retired-free"])]
+        with patch.object(selector, "load_rows", return_value=rows), \
+             patch.object(selector, "canonical_provider", return_value="opencode"), \
+             patch.object(selector, "live_opencode_models", return_value=["live-free"]):
+            reply = selector.handle(Context(), "opencode --list")
+            self.assertIn("/model live-free --provider opencode-zen --session", reply)
+            self.assertNotIn("retired-free", reply)
+
     def test_invalid_flag(self):
         self.assertIn("Usage:", selector.handle(Context(), "--global"))

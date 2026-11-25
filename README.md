@@ -5,14 +5,14 @@ A Hermes Agent plugin that browses configured/authenticated provider catalogs an
 ## Usage
 
 - `/freemodel` opens a provider and model choice flow.
-- `/freemodel kilocode` opens a particular provider (use the displayed slug).
+- `/freemodel kilocode` opens a particular provider. Hermes provider aliases are accepted (`opencode`, `opencode-zen`, `zen`; `opencode-go` remains distinct). Exact configured slugs take precedence; ambiguous aliases do not select an endpoint.
 - `/freemodel --list` shows provider counts.
 - `/freemodel <provider> --list` shows exact native model-switch commands.
 - `/freemodel --refresh` requests Hermes' native catalog refresh.
 
 On compatible gateway adapters, the default command uses Hermes' native inline model picker and immediately applies the selected model to the current session. The existing native model switch validates the route and applies its normal guards. The opener's authority, session route and exact displayed free model pair are checked. In multiplex mode the picker captures the routed profile home at open time and restores Hermes' native profile runtime scope for the deferred selection, including worker-thread credential resolution. A changed or unresolved profile cannot apply the selection; standalone gateways keep their original behavior. No credentials are copied or changed. Other surfaces, explicit refresh/list, or incompatible Hermes versions retain the original chooser/ready-to-send command fallback. Native `/model` remains untouched.
 
-The suffix is a naming convention, not proof of price or entitlement. Models without these suffixes (including genuinely free models) are deliberately omitted. Some providers restrict free API access, and fallback policies are not changed.
+The suffix is a naming convention, not proof of price or entitlement. Models without these suffixes (including genuinely free models) are deliberately omitted. OpenCode Zen/Go rows additionally require exact membership in the live `/models` response from the runtime-resolved endpoint, checked at picker open and again at inline selection. The native chat catalog is intersected with this live list; curated-only or retired IDs are never used as fallback. If the endpoint cannot be verified, its row is omitted (a targeted request reports the unavailable catalog). Other providers retain their native catalogs. Listing does not prove inference entitlement or availability; no inference probes are sent. Native privacy/cost guards and fallback policies are unchanged.
 
 ## Compatibility
 

@@ -149,6 +149,25 @@ class NativeTests(IsolatedAsyncioTestCase):
             self.assertEqual(active.get(), Path("/profiles/default"))
         self.assertIsNone(active.get())
 
+    async def test_opencode_alias_and_live_selection_recheck_in_profile_scope(self):
+        active, scope = self.multiplex()
+        home = Path("/profiles/yue")
+        self.source.profile_home = home
+        self.runner.adapter.list_session_model_picker_providers = lambda *a, **kw: [
+            dict(slug="opencode-zen", name="OpenCode", models=["live-free", "retired-free"])]
+        calls = []
+        def live(slug, model):
+            self.assertEqual(active.get(), home)
+            calls.append((slug, model))
+            return ["live-free"] if len(calls) == 1 else []
+        with patch.object(selector, "canonical_provider", return_value="opencode"), patch.object(selector, "live_opencode_models", side_effect=live):
+            self.assertTrue(await self.native.open(self.source, "topic", "opencode"))
+            picker = self.runner.adapter.picker
+            self.assertEqual(picker["providers"][0]["models"], ["live-free"])
+            self.assertIn("no longer verified", await picker["on_model_selected"]("123", "live-free", "opencode-zen"))
+            self.runner._handle_model_command.assert_not_awaited()
+        self.assertIsNone(active.get())
+
     async def test_wrong_session(self):
         self.assertFalse(await self.native.open(self.source, "wrong"))
     async def test_missing_actor(self):

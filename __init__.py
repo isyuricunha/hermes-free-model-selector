@@ -52,6 +52,77 @@ def load_rows(refresh=False):
     ))
 
 
+def canonical_provider(slug):
+    """Use Hermes' alias registry; exact matching still works on older installs."""
+    try:
+        from hermes_cli.providers import normalize_provider
+    except ImportError:
+        return slug.casefold()
+    return normalize_provider(slug) or slug.casefold()
+
+
+def match_provider(rows, provider):
+    if not provider:
+        return rows
+    exact = [r for r in rows if r["slug"].casefold() == provider.casefold()]
+    if exact:
+        return exact
+    canonical = canonical_provider(provider)
+    matches = [r for r in rows if canonical_provider(r["slug"]) == canonical]
+    # Do not silently choose between multiple configured endpoints.
+    return matches if len(matches) == 1 else []
+
+
+def live_opencode_models(slug, candidate):
+    """Use the same runtime credentials/endpoint as native model switching.
+
+    The normal picker merges live and curated lists, so it cannot prove that
+    an OpenCode model is advertised by the actual endpoint.
+    """
+    from hermes_cli.models import fetch_api_models
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+    runtime = resolve_runtime_provider(requested=slug, target_model=candidate)
+    if canonical_provider(str(runtime.get("provider") or "")) != canonical_provider(slug):
+        return None
+    if not runtime.get("api_key") or not runtime.get("base_url"):
+        return None
+    return fetch_api_models(runtime["api_key"], runtime["base_url"])
+
+
+def available_rows(rows, provider=None):
+    """Restrict Zen/Go to the live catalog; never resurrect curated-only IDs."""
+    result = []
+    unavailable = []
+    for row in match_provider(rows, provider):
+        slug = row["slug"]
+        if canonical_provider(slug) not in {"opencode", "opencode-go"}:
+            result.append(row)
+            continue
+        try:
+            live = live_opencode_models(slug, row["models"][0])
+        except Exception:
+            # No raw credential-resolution errors or response bodies in logs.
+            LOG.warning("Live OpenCode catalog unavailable for %s", slug)
+            live = None
+        if live is None:
+            unavailable.append(slug)
+            continue
+        # Restrict the native chat picker (which already excludes non-chat
+        # routes) to exact IDs advertised by the real endpoint.
+        advertised = set(live)
+        models = [model for model in row["models"] if model in advertised]
+        if models:
+            result.append({**row, "models": models})
+    return result, unavailable
+
+
+def empty_catalog_message(unavailable):
+    if unavailable:
+        return "Live OpenCode catalog unavailable. No unverified models shown. Try /freemodel --refresh."
+    return "No models ending in :free or -free were found. Try /freemodel --refresh."
+
+
 def command_for(slug, model):
     if not SAFE_PROVIDER.fullmatch(slug) or not is_free(model):
         raise ValueError("Invalid free model route")
@@ -92,14 +163,13 @@ def handle(ctx, raw_args):
     if len(positional) > 1:
         return "Usage: /freemodel [provider] [--list] [--refresh]"
     try:
-        rows = load_rows(refresh="--refresh" in args)
+        rows, unavailable = available_rows(load_rows(refresh="--refresh" in args),
+                                           positional[0] if positional else None)
     except Exception:
         LOG.exception("Unable to load Hermes model picker catalog")
         return "Free model catalog unavailable. Try /freemodel --refresh or /model."
-    if positional:
-        rows = [r for r in rows if r["slug"].casefold() == positional[0].casefold()]
     if not rows:
-        return "No models ending in :free or -free were found. Try /freemodel --refresh."
+        return empty_catalog_message(unavailable)
     summary = "\n".join(f"{r['name']} ({r['slug']}): {len(r['models'])}" for r in rows)
     if "--list" in args:
         if positional:
@@ -161,16 +231,18 @@ class NativePicker:
                 return False
             runtime_scope = _profile_runtime_scope
 
-        settings = await asyncio.to_thread(adapter.get_session_model_settings, normalized)
-        raw = await asyncio.to_thread(adapter.list_session_model_picker_providers, normalized,
-                                      max_models=None, include_moa=False)
-        if not settings or settings.get("session_key") != session_key or raw is None:
-            return False
-        rows = filter_rows(raw)
-        if provider:
-            rows = [r for r in rows if r["slug"].casefold() == provider.casefold()]
+        with runtime_scope(profile_home) if runtime_scope else nullcontext():
+            settings = await asyncio.to_thread(adapter.get_session_model_settings, normalized)
+            raw = await asyncio.to_thread(adapter.list_session_model_picker_providers, normalized,
+                                          max_models=None, include_moa=False)
+            if not settings or settings.get("session_key") != session_key or raw is None:
+                return False
+            candidates = await asyncio.to_thread(match_provider, filter_rows(raw), provider)
+            rows, unavailable = await asyncio.to_thread(available_rows, candidates)
         if not rows:
-            return False
+            # A verified empty or unavailable live catalog must not fall through
+            # to a second, potentially differently scoped model picker.
+            return empty_catalog_message(unavailable) if candidates else False
         for row in rows:
             row["total_models"] = len(row["models"])
             row["is_current"] = row["slug"] == settings.get("provider")
@@ -200,6 +272,13 @@ class NativePicker:
                 if runner._session_key_for_source(normalized) != session_key:
                     return "Session changed. Open /freemodel again."
                 selected = True
+                if canonical_provider(provider_slug) in {"opencode", "opencode-go"}:
+                    try:
+                        live = await asyncio.to_thread(live_opencode_models, provider_slug, model_id)
+                    except Exception:
+                        live = None
+                    if live is None or model_id not in live:
+                        return "Model no longer verified by OpenCode. Open /freemodel again."
                 # Delegate to the SAME locked native /model implementation, including
                 # its guard, provider resolution, persistence and session handling.
                 event = MessageEvent(text=command_for(provider_slug, model_id), source=source)
@@ -227,10 +306,26 @@ def register(ctx):
         # Explicit refresh/list and older adapters retain the original safe fallback.
         if len(args) <= 1 and not any(a.startswith("--") for a in args):
             try:
-                if await native.open(source, session_key, args[0] if args else None):
+                outcome = await native.open(source, session_key, args[0] if args else None)
+                if isinstance(outcome, str):
+                    return outcome
+                if outcome:
                     return None
             except Exception:
                 LOG.exception("Native free model picker unavailable")
+        runner = native._runner() if native._runner else None
+        if source is not None and runner is not None and getattr(
+                getattr(runner, "config", None), "multiplex_profiles", False):
+            try:
+                from gateway.run import _profile_runtime_scope
+                home = runner._resolve_profile_home_for_source(source)
+                if home is None:
+                    return "Profile unavailable. Open /freemodel again."
+                with _profile_runtime_scope(home):
+                    return await asyncio.to_thread(handle, ctx, raw_args)
+            except Exception:
+                LOG.exception("Scoped free model catalog unavailable")
+                return "Profile catalog unavailable. Try /freemodel --refresh."
         return await asyncio.to_thread(handle, ctx, raw_args)
 
     ctx.register_command("freemodel", handler=command,
