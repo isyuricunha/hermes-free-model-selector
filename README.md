@@ -26,4 +26,4 @@ Run `python3 -m unittest discover -s tests -v` from the repository root. Regress
 
 References: [Hermes plugin guide](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins), [slash commands](https://hermes-agent.nousresearch.com/docs/reference/slash-commands).
 
-Native integration requires Hermes' in-process plugin mode (the installed Ella configuration). Isolated plugin hosts do not expose the live gateway runner; the original chooser remains available. No isolation settings are changed.
+Native integration requires Hermes' in-process plugin mode (a locally installed in-process configuration). Isolated plugin hosts do not expose the live gateway runner; the original chooser remains available. No isolation settings are changed.
