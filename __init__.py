@@ -5,6 +5,7 @@ import asyncio
 import logging
 import re
 import weakref
+from contextlib import nullcontext
 
 LOG = logging.getLogger(__name__)
 PAGE_SIZE = 6
@@ -148,6 +149,18 @@ class NativePicker:
             return False
         if not callable(getattr(runner, "_handle_model_command", None)):
             return False
+        # Native /model captures the routed home before the deferred picker callback.
+        # In multiplex mode a tap can arrive with no scope (or another profile's).
+        multiplexed = bool(getattr(getattr(runner, "config", None), "multiplex_profiles", False))
+        profile_home = None
+        runtime_scope = None
+        if multiplexed:
+            from gateway.run import _profile_runtime_scope
+            profile_home = runner._resolve_profile_home_for_source(source)
+            if profile_home is None:
+                return False
+            runtime_scope = _profile_runtime_scope
+
         settings = await asyncio.to_thread(adapter.get_session_model_settings, normalized)
         raw = await asyncio.to_thread(adapter.list_session_model_picker_providers, normalized,
                                       max_models=None, include_moa=False)
@@ -169,15 +182,29 @@ class NativePicker:
             nonlocal selected
             if selected or str(chat_id) != str(normalized.chat_id) or (provider_slug, model_id) not in allowed:
                 return "Invalid or expired free model selection."
-            # Do not let a stale button apply to a different routed conversation.
-            if runner._session_key_for_source(normalized) != session_key:
-                return "Session changed. Open /freemodel again."
-            selected = True
-            # Delegate to the SAME locked native /model implementation, including
-            # its guard, provider resolution, persistence and session handling.
-            event = MessageEvent(text=command_for(provider_slug, model_id), source=source)
-            reply = await runner._handle_model_command(event)
-            return reply or ""
+            # Rebind the opening profile for both route checks and the native
+            # switch. asyncio.to_thread inherits this context, unlike os.environ.
+            current_multiplex = bool(getattr(getattr(runner, "config", None),
+                                             "multiplex_profiles", False))
+            if current_multiplex != multiplexed:
+                return "Profile changed. Open /freemodel again."
+            with runtime_scope(profile_home) if runtime_scope else nullcontext():
+                if multiplexed:
+                    try:
+                        current_home = runner._resolve_profile_home_for_source(source)
+                    except Exception:
+                        return "Profile changed. Open /freemodel again."
+                    if current_home != profile_home:
+                        return "Profile changed. Open /freemodel again."
+                # Do not let a stale button apply to a different routed conversation.
+                if runner._session_key_for_source(normalized) != session_key:
+                    return "Session changed. Open /freemodel again."
+                selected = True
+                # Delegate to the SAME locked native /model implementation, including
+                # its guard, provider resolution, persistence and session handling.
+                event = MessageEvent(text=command_for(provider_slug, model_id), source=source)
+                reply = await runner._handle_model_command(event)
+                return reply or ""
 
         on_selected.prompt_authority = opener_authority(opener)
         if not on_selected.prompt_authority:

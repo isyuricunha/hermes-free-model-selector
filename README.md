@@ -10,7 +10,7 @@ A Hermes Agent plugin that browses configured/authenticated provider catalogs an
 - `/freemodel <provider> --list` shows exact native model-switch commands.
 - `/freemodel --refresh` requests Hermes' native catalog refresh.
 
-On compatible gateway adapters, the default command uses Hermes' native inline model picker and immediately applies the selected model to the current session. The existing native model switch validates the route and applies its normal guards. The opener's authority, session route and exact displayed free model pair are checked. Other surfaces, explicit refresh/list, or incompatible Hermes versions retain the original chooser/ready-to-send command fallback. Native `/model` remains untouched.
+On compatible gateway adapters, the default command uses Hermes' native inline model picker and immediately applies the selected model to the current session. The existing native model switch validates the route and applies its normal guards. The opener's authority, session route and exact displayed free model pair are checked. In multiplex mode the picker captures the routed profile home at open time and restores Hermes' native profile runtime scope for the deferred selection, including worker-thread credential resolution. A changed or unresolved profile cannot apply the selection; standalone gateways keep their original behavior. No credentials are copied or changed. Other surfaces, explicit refresh/list, or incompatible Hermes versions retain the original chooser/ready-to-send command fallback. Native `/model` remains untouched.
 
 The suffix is a naming convention, not proof of price or entitlement. Models without these suffixes (including genuinely free models) are deliberately omitted. Some providers restrict free API access, and fallback policies are not changed.
 
@@ -22,7 +22,7 @@ Tested against Hermes Agent's v0.23.3-era picker API. Native integration is isol
 
 Copy this repository's `plugin.yaml` and `__init__.py` into `~/.hermes/plugins/free-model-selector/`, then run `hermes plugins enable free-model-selector`. Follow Hermes' activation/restart report. To disable: `hermes plugins disable free-model-selector`.
 
-Run `python3 -m unittest discover -s tests -v` from the repository root.
+Run `python3 -m unittest discover -s tests -v` from the repository root. Regression coverage includes concurrent deferred selections across two profiles, context propagation into worker threads, rejection of changed or missing routes, and scope restoration on exceptions. See Hermes' [multiplexing gateway internals](https://hermes-agent.nousresearch.com/docs/developer-guide/multiplexing-gateway) for the native scope contract.
 
 References: [Hermes plugin guide](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins), [slash commands](https://hermes-agent.nousresearch.com/docs/reference/slash-commands).
 
