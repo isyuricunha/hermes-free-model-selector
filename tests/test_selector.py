@@ -17,6 +17,8 @@ class Context:
     def ask_choice(self, question, choices):
         self.questions.append((question, choices))
         return next(self.answers, None)
+    def register_skill(self, name, path, description):
+        self.skill = (name, path, description)
     def register_hook(self, name, handler):
         self.hook = (name, handler)
     def register_command(self, name, **kwargs):
@@ -51,6 +53,7 @@ class SelectorTests(unittest.TestCase):
         ctx = Context()
         selector.register(ctx)
         self.assertEqual(ctx.name, "freemodel")
+        self.assertTrue(ctx.skill[1].is_file())
     def test_refresh(self):
         with patch.object(selector, "load_rows", return_value=[]) as load:
             selector.handle(Context(), "--refresh")

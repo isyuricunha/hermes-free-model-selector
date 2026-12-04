@@ -20,10 +20,14 @@ Tested against Hermes Agent's v0.23.3-era picker API. Native integration is isol
 
 ## Local install
 
-Copy this repository's `plugin.yaml` and `__init__.py` into `~/.hermes/plugins/free-model-selector/`, then run `hermes plugins enable free-model-selector`. Follow Hermes' activation/restart report. To disable: `hermes plugins disable free-model-selector`.
+Install the complete package with `hermes plugins install isyuricunha/hermes-free-model-selector --enable`. For a manual installation, copy plugin.yaml, __init__.py and the entire skills/ directory, then enable the plugin. Follow Hermes' activation/restart report. To disable: `hermes plugins disable free-model-selector`.
 
 Run `python3 -m unittest discover -s tests -v` from the repository root. Regression coverage includes concurrent deferred selections across two profiles, context propagation into worker threads, rejection of changed or missing routes, and scope restoration on exceptions. See Hermes' [multiplexing gateway internals](https://hermes-agent.nousresearch.com/docs/developer-guide/multiplexing-gateway) for the native scope contract.
 
 References: [Hermes plugin guide](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins), [slash commands](https://hermes-agent.nousresearch.com/docs/reference/slash-commands).
 
 Native integration requires Hermes' in-process plugin mode (a locally installed in-process configuration). Isolated plugin hosts do not expose the live gateway runner; the original chooser remains available. No isolation settings are changed.
+
+## Bundled Hermes skill
+
+The plugin registers the read-only skill `free-model-selector:selecting-free-models` when enabled. Hermes exposes it in the skill catalog; load it with `skill_view` when relevant. No separate installation is required.

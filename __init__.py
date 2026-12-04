@@ -298,6 +298,8 @@ class NativePicker:
 
 
 def register(ctx):
+    from pathlib import Path
+    ctx.register_skill('selecting-free-models', Path(__file__).resolve().parent / "skills" / 'selecting-free-models' / "SKILL.md", description='Browse free-suffix models and safely guide session switching.')
     native = NativePicker()
     ctx.register_hook("pre_gateway_dispatch", native.observe)
 
