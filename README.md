@@ -1,6 +1,16 @@
-# Free Model Selector
+# Hermes Free Model Selector
 
 A Hermes Agent plugin that browses configured/authenticated provider catalogs and displays only model IDs ending in `:free` or `-free` (case-insensitive). No inference, new credentials, dependencies, or core patches.
+
+## Purpose and use cases
+
+Reduce friction when selecting models explicitly labeled with a free suffix. Reuse configured provider catalogs and Hermes model-switch validation without making inference requests or treating the suffix as a pricing guarantee.
+
+Typical use cases:
+
+- List free-suffix models available in an authenticated provider catalog.
+- Switch the current session to an exact listed model on a compatible gateway.
+- Refresh provider catalogs after a model is added or removed.
 
 ## Usage
 
